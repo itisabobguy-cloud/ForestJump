@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pixel Forest Adventure</title>
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --neon-green: #39FF14;
+            --deep-purple: #2D033B;
+            --sunset-orange: #FF5F00;
+        }
+
+        body {
+            margin: 0;
+            background-color: #000;
+            color: #fff;
+            font-family: 'Press Start 2P', cursive;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        .game-wrapper {
+            position: relative;
+            border: 6px solid #fff;
+            box-shadow: 0 0 20px var(--neon-green);
+        }
+
+        canvas {
+            display: block;
+            image-rendering: pixelated; /* Keeps pixels sharp */
+            background: #1a1a2e;
+        }
+
+        .ui-overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+        }
+
+        .menu {
+            background: rgba(0, 0, 0, 0.9);
+            padding: 30px;
+            border: 4px solid var(--neon-green);
+            text-align: center;
+            pointer-events: auto;
+        }
+
+        .score-board {
+            position: absolute;
+            top: 20px;
+            width: 100%;
+            display: flex;
+            justify-content: space-around;
+            font-size: 14px;
+            text-shadow: 2px 2px #000;
+        }
+
+        .hidden { display: none; }
+
+        button {
+            font-family: 'Press Start 2P';
+            padding: 15px 25px;
+            background: var(--sunset-orange);
+            color: white;
+            border: 4px solid #fff;
+            cursor: pointer;
+            margin-top: 20px;
+        }
+
+        button:hover { background: var(--neon-green); color: #000; }
+    </style>
+</head>
+<body>
+
+    <div class="game-wrapper">
+        <canvas id="gameCanvas" width="800" height="300"></canvas>
+        
+        <div class="score-board">
+            <div>SCORE: <span id="score">0</span></div>
+            <div>HIGH: <span id="high">0</span></div>
+        </div>
+
+        <div class="ui-overlay">
+            <div id="startMenu" class="menu">
+                <h1 style="color: var(--neon-green); font-size: 24px;">PIXEL FOREST</h1>
+                <p style="font-size: 10px; line-height: 1.5;">SPACE TO JUMP<br>COLLECT GOLD MUSHROOMS</p>
+                <button onclick="startGame()">START RUN</button>
+            </div>
+            <div id="gameOver" class="menu hidden">
+                <h1 style="color: #ff0055;">GAME OVER</h1>
+                <button onclick="startGame()">RETRY</button>
+            </div>
+        </div>
+    </div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const scoreEl = document.getElementById('score');
+const highEl = document.getElementById('high');
+
+// --- PIXEL ART DATA ---
+// Representing sprites as 2D arrays (1 = primary, 2 = secondary, 3 = highlight)
+const SPRITES = {
+    tree: [
+        [0,0,1,1,1,0,0],
+        [0,1,1,1,1,1,0],
+        [1,1,3,1,3,1,1],
+        [1,1,1,1,1,1,1],
+        [0,0,2,2,2,0,0],
+        [0,0,2,2,2,0,0],
+        [0,0,2,0,2,0,0]
+    ],
+    mush: [
+        [0,1,1,1,0],
+        [1,3,1,3,1],
+        [1,1,1,1,1],
+        [0,2,2,2,0],
+        [0,2,2,2,0]
+    ],
+    log: [
+        [0,1,1,1,1,1,0],
+        [1,2,2,2,2,2,1],
+        [1,2,1,1,2,2,1],
+        [0,1,1,1,1,1,0]
+    ]
+};
+
+// --- SETTINGS ---
+const P_SCALE = 6; // Size of each "pixel"
+let gameActive = false;
+let score = 0;
+let highScore = parseInt(localStorage.getItem('pixelHigh') || '0', 10);
+highEl.innerText = highScore;
+
+const player = {
+    x: 50, y: 200, vy: 0, 
+    width: 7 * P_SCALE, height: 7 * P_SCALE,
+    grounded: false,
+    jumpForce: -12,
+    gravity: 0.6
+};
+
+let obstacles = [];
+let gameSpeed = 5;
+
+// --- CORE FUNCTIONS ---
+function drawPixelSprite(sprite, x, y, colors) {
+    sprite.forEach((row, rowIndex) => {
+        row.forEach((pixel, colIndex) => {
+            if (pixel > 0) {
+                ctx.fillStyle = colors[pixel - 1];
+                ctx.fillRect(
+                    x + (colIndex * P_SCALE), 
+                    y + (rowIndex * P_SCALE), 
+                    P_SCALE, P_SCALE
+                );
+            }
+        });
+    });
+}
+
+function startGame() {
+    score = 0;
+    gameSpeed = 5;
+    obstacles = [];
+    player.y = 200;
+    player.vy = 0;
+    gameActive = true;
+    document.getElementById('startMenu').classList.add('hidden');
+    document.getElementById('gameOver').classList.add('hidden');
+    requestAnimationFrame(update);
+}
+
+window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' && player.grounded && gameActive) {
+        e.preventDefault();
+        player.vy = player.jumpForce;
+        player.grounded = false;
+    }
+});
+
+function update() {
+    if (!gameActive) return;
+
+    // 1. Physics
+    player.vy += player.gravity;
+    player.y += player.vy;
+
+    if (player.y > 220) {
+        player.y = 220;
+        player.vy = 0;
+        player.grounded = true;
+    }
+
+    // 2. Obstacle Generation
+    if (Math.random() < 0.015) {
+        obstacles.push({
+            x: canvas.width,
+            y: 240,
+            type: Math.random() > 0.5 ? 'log' : 'mush'
+        });
+    }
+
+    // 3. Drawing
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Background Gradient (Cyber Forest)
+    let grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    grad.addColorStop(0, '#2D033B');
+    grad.addColorStop(0.5, '#810CA8');
+    grad.addColorStop(1, '#C147E9');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Floor
+    ctx.fillStyle = '#39FF14';
+    ctx.fillRect(0, 260, canvas.width, 40);
+
+    // Draw Player
+    drawPixelSprite(SPRITES.tree, player.x, player.y, ['#39FF14', '#5C3A1F', '#FFF']);
+
+    // Draw & Move Obstacles
+    obstacles.forEach((obs, i) => {
+        obs.x -= gameSpeed;
+        
+        if (obs.type === 'log') {
+            drawPixelSprite(SPRITES.log, obs.x, obs.y + 5, ['#FF5F00', '#2D033B']);
+        } else {
+            drawPixelSprite(SPRITES.mush, obs.x, obs.y, ['#FF0055', '#FFF', '#FFDB89']);
+        }
+
+        // Collision Check
+        if (obs.x < player.x + player.width && obs.x + 30 > player.x &&
+            obs.y < player.y + player.height && obs.y + 30 > player.y) {
+            endGame();
+        }
+    });
+
+    // Clean up off-screen obstacles
+    obstacles = obstacles.filter(o => o.x > -50);
+
+    // Score
+    score += 0.05;
+    gameSpeed += 0.001;
+    scoreEl.innerText = Math.floor(score);
+
+    requestAnimationFrame(update);
+}
+
+function endGame() {
+    gameActive = false;
+    if (score > highScore) {
+        highScore = Math.floor(score);
+        localStorage.setItem('pixelHigh', highScore);
+        highEl.innerText = highScore;
+    }
+    document.getElementById('gameOver').classList.remove('hidden');
+}
+
+// Initial Drawing
+ctx.fillStyle = '#2D033B';
+ctx.fillRect(0,0,800,300);
+</script>
+</body>
+</html>
